@@ -100,6 +100,13 @@ Measured on a real 581MB / 72-session corpus:
 | 68.8MB session, default | 80KB (0.111%), 0.2s |
 | Same, `--include-tools` | 273KB (0.378%), 0.2s, no base64 |
 
+When you know a word but not the session, `search` lists every session of the project that mentions it,
+newest first, with the last match. It needs no ripgrep:
+
+```
+python ~/.claude/skills/recall/scripts/recall.py search "proxy workaround"
+```
+
 Subagent transcripts are not inline in the session file; they are sibling files under
 `<dir>/<sessionId>/subagents/agent-*.jsonl`. Without `--include-sidechains` that directory is never
 opened.

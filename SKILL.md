@@ -120,6 +120,9 @@ vague "we may have discussed". Then offer, in order:
 rg -l "<term>" ~/.claude/projects/<slug>/*.jsonl
 ```
 
+   Without ripgrep: `python <skill-dir>/scripts/recall.py search "<term>"`. It lists the sessions that
+   mention the term in conversation, newest first; `--include-tools` also looks in tool calls.
+
 ## Hard rules
 
 - On demand only. No daemon, no scheduled task, no embeddings, no database, no network.

@@ -6,6 +6,7 @@ Subcommands:
     index    Build/refresh the Tier-1 session metadata cache (this file).
     extract  Tier-3 extraction from one session transcript: conversation text,
              plus one clipped line per tool call with --include-tools.
+    search   Which sessions of a project mention a term, newest first.
 
 Python 3 stdlib only, no third-party packages. Cross-platform: all paths are
 resolved from Path.home(), so Windows, macOS and Linux all work.
@@ -458,6 +459,27 @@ def cmd_extract(args):
     return 0
 
 
+def cmd_search(args):
+    project_dir, _ = resolve_project_dir(args.project_dir)
+    if not project_dir.is_dir():
+        print(f"Project dir not found: {project_dir}", file=sys.stderr)
+        return 1
+
+    needle = args.term.lower()
+    hits = []
+    for path in project_dir.glob("*.jsonl"):
+        turns = collect_turns(path, include_tools=args.include_tools, focus=args.term)
+        found = [t for t in turns if needle in t["text"].lower()]
+        if found:
+            hits.append((found[-1]["ts"], len(found), path.stem, _clip(found[-1]["text"], 200, args.term)))
+
+    for ts, count, session_id, snippet in sorted(hits, reverse=True):
+        print(f"{ts}  {session_id}  {count} turn{'s' if count > 1 else ''}\n    {snippet}")
+    if not hits:
+        print(f"No session mentions: {args.term}")
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="recall.py", description="Session-recall helper script.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -473,6 +495,12 @@ def build_parser():
     extract_parser.add_argument("--include-sidechains", action="store_true", help="Also merge subagent transcripts from <sessionId>/subagents/agent-*.jsonl.")
     extract_parser.add_argument("--include-tools", action="store_true", help="Also include tool calls and results, one clipped line each. Needed to answer 'did I ever run X', which lives in a tool block, not conversation text.")
     extract_parser.set_defaults(func=cmd_extract)
+
+    search_parser = subparsers.add_parser("search", help="List the sessions that mention a term, newest first, with the last match.")
+    search_parser.add_argument("term", help="Text to look for (case-insensitive).")
+    search_parser.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
+    search_parser.add_argument("--include-tools", action="store_true", help="Also search tool calls and results. These are clipped, so only the first match in a long result is seen.")
+    search_parser.set_defaults(func=cmd_search)
 
     return parser
 

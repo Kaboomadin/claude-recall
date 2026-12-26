@@ -240,6 +240,32 @@ class ReminderTests(RecallCase):
         self.assertEqual(self.kept(content, "--include-tools"), "[tool result] exit 0")
 
 
+class SearchTests(RecallCase):
+    def search(self, *argv):
+        code, out, _ = self.run_cli("search", *argv, "--project-dir", self.project)
+        self.assertEqual(code, 0)
+        return out
+
+    def test_lists_matching_sessions_newest_first(self):
+        self.write("old.jsonl", record("user", "the PROXY workaround", 1), record("user", "proxy again", 2))
+        self.write("new.jsonl", record("user", "about the proxy", 5))
+        self.write("other.jsonl", record("user", "something else", 6))
+        out = self.search("proxy")
+        self.assertLess(out.index("new  1 turn\n"), out.index("old  2 turns\n"))
+        self.assertIn("    proxy again", out)
+        self.assertNotIn("other", out)
+
+    def test_tools_only_on_request(self):
+        self.write("a.jsonl", record("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "npm run build"}}]))
+        self.assertIn("No session mentions", self.search("npm run"))
+        self.assertIn("[tool: Bash] npm run build", self.search("npm run", "--include-tools"))
+
+    def test_missing_project_fails(self):
+        code, _, err = self.run_cli("search", "x", "--project-dir", self.root / "nope")
+        self.assertEqual(code, 1)
+        self.assertIn("Project dir not found", err)
+
+
 class ToolTests(RecallCase):
     def setUp(self):
         super().setUp()
