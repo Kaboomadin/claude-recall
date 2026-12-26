@@ -134,6 +134,15 @@ class IndexTests(RecallCase):
         _, sessions, _ = self.index()
         self.assertEqual(set(sessions), {"a"})
 
+    def test_cache_from_an_older_version_is_rebuilt(self):
+        self.write("a.jsonl", record("user", "question"))
+        _, _, data = self.index()
+        data["schemaVersion"] = 1
+        data["sessions"][0]["title"] = "title from the old rules"
+        (self.cache / "C--demo.json").write_text(json.dumps(data), encoding="utf-8")
+        _, sessions, _ = self.index()
+        self.assertEqual(sessions["a"]["title"], "question")
+
     def test_empty_project_explains_itself(self):
         out, sessions, _ = self.index()
         self.assertEqual(sessions, {})
@@ -189,6 +198,46 @@ class ExtractTests(RecallCase):
     def test_grep_does_not_repeat_shared_context(self):
         path = self.write("a.jsonl", *(record("user", w, i) for i, w in enumerate(["hit a", "between", "hit b"])))
         self.assertEqual(self.extract(path, "--grep", "hit").count("between"), 1)
+
+
+class ReminderTests(RecallCase):
+    NOTE = "<system-reminder>\nhost note\n</system-reminder>"
+
+    def kept(self, content, *flags):
+        """What extract keeps of a one-message session, without its header line."""
+        out = self.extract(self.write("a.jsonl", record("user", content)), *flags)
+        return out.partition("\n")[2].strip()
+
+    def test_question_after_a_reminder_is_kept(self):
+        for content in (
+            f"{self.NOTE}\nreal question",
+            f"{self.NOTE}\n{self.NOTE}\n\nreal question",
+            [text(self.NOTE), text("real question")],
+        ):
+            with self.subTest(content=content):
+                self.assertEqual(self.kept(content), "real question")
+
+    def test_question_becomes_the_title(self):
+        path = self.write("a.jsonl", record("user", f"{self.NOTE}\nreal question"))
+        self.assertEqual(recall.scan_session_file(path)[0], "real question")
+
+    def test_pure_noise_is_still_dropped(self):
+        for content in (
+            self.NOTE,
+            self.NOTE + self.NOTE,
+            "<system-reminder>never closed",
+            f"{self.NOTE}<command-name>/clear</command-name>",
+            "<command-name>/x</command-name>\n<command-args>y</command-args>",
+        ):
+            with self.subTest(content=content):
+                self.assertEqual(self.kept(content), "")
+
+    def test_a_reminder_quoted_later_is_left_alone(self):
+        self.assertEqual(self.kept(f"what is this? {self.NOTE}"), f"what is this? {self.NOTE}")
+
+    def test_tool_result_after_a_reminder_is_kept(self):
+        content = [text(self.NOTE), {"type": "tool_result", "content": "exit 0"}]
+        self.assertEqual(self.kept(content, "--include-tools"), "[tool result] exit 0")
 
 
 class ToolTests(RecallCase):

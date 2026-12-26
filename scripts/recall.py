@@ -20,7 +20,8 @@ import sys
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+# Raise this when titles are derived differently, so old cache files are rebuilt.
+SCHEMA_VERSION = 2
 HOME = Path.home()
 PROJECTS_DIR = HOME / ".claude" / "projects"
 CACHE_DIR = HOME / ".claude" / "recall-cache"
@@ -69,6 +70,19 @@ def resolve_project_dir(project_dir_arg):
         return p, p.name
     slug = derive_slug(str(Path.cwd()))
     return PROJECTS_DIR / slug, slug
+
+
+_LEADING_REMINDERS = re.compile(r"\A\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
+
+
+def strip_reminders(text: str) -> str:
+    """Drop complete system-reminder blocks at the start of a message.
+
+    The host puts them in front of what the user typed, in the same record, so
+    judging the joined text by its first characters threw the question away too.
+    Only this tag: other noise records are noise from start to end.
+    """
+    return _LEADING_REMINDERS.sub("", text)
 
 
 def is_noise_text(text: str) -> bool:
@@ -226,7 +240,7 @@ def scan_session_file(path: Path):
                 if first_user_text is None and rtype == "user" and not obj.get("isMeta"):
                     message = obj.get("message")
                     if isinstance(message, dict):
-                        text = extract_text(message.get("content"))
+                        text = strip_reminders(extract_text(message.get("content")) or "")
                         if text and not is_noise_text(text):
                             first_user_text = text.strip()
     except OSError:
@@ -248,6 +262,8 @@ def load_cache(cache_path: Path):
         with open(cache_path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (ValueError, OSError):
+        return {}
+    if data.get("schemaVersion") != SCHEMA_VERSION:
         return {}
     return {entry["sessionId"]: entry for entry in data.get("sessions", []) if "sessionId" in entry}
 
@@ -365,7 +381,8 @@ def collect_turns(path: Path, agent_id=None, skip_sidechain=True, include_tools=
                 message = obj.get("message")
                 if not isinstance(message, dict):
                     continue
-                text = extract_text(message.get("content"), include_tools=include_tools, focus=focus)
+                text = strip_reminders(
+                    extract_text(message.get("content"), include_tools=include_tools, focus=focus) or "")
                 if not text or is_noise_text(text):
                     continue
 
