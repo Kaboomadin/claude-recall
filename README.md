@@ -83,7 +83,8 @@ Three tiers, each only paying for what the question needs.
 2. **Choose.** Claude reads the ~15KB cache and picks 1 to 3 plausible sessions by title and date
    range. This is a judgement step on purpose. There is no vector search and none is wanted.
 3. **Extract.** Pull *text only* out of the chosen transcripts. Tool payloads, inline base64 images
-   and control blocks are dropped by construction, because the extractor only reads `text` blocks.
+   are dropped by construction, because by default the extractor only reads `text` blocks. Messages
+   that are only host control text are dropped too; a question typed after such a block is kept.
    Pass `--include-tools` when you need the opposite: commands run, files touched, URLs fetched.
    Those live in tool blocks, so the default is blind to them. Tool lines are clipped to 400
    characters and the window centres on your `--grep` term, so the output stays small.
@@ -117,6 +118,14 @@ you pass the flag.
 
 Transcripts under `~/.claude/projects/` are treated as strictly read-only. The script never writes,
 renames, or moves anything there, and the skill instructs Claude not to either.
+
+## Tests
+
+```
+python -m unittest
+```
+
+Standard library only. The transcripts are made up and live in a temp folder; yours are not read.
 
 ## Privacy
 

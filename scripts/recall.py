@@ -4,7 +4,8 @@ recall.py - helper script for the /recall skill.
 
 Subcommands:
     index    Build/refresh the Tier-1 session metadata cache (this file).
-    extract  Tier-3 text-only extraction from one session transcript.
+    extract  Tier-3 extraction from one session transcript: conversation text,
+             plus one clipped line per tool call with --include-tools.
 
 Python 3 stdlib only, no third-party packages. Cross-platform: all paths are
 resolved from Path.home(), so Windows, macOS and Linux all work.
@@ -354,9 +355,10 @@ def collect_turns(path: Path, agent_id=None, skip_sidechain=True, include_tools=
     (defensive - subagent turns live in sibling files, not inline), and
     turns whose text is nothing but command-wrapper noise.
 
-    thinking/tool_use/tool_result/image blocks never contribute, because
-    extract_text() only reads 'text' blocks. That is what keeps base64
-    images and tool payloads out of the output.
+    By default only 'text' blocks contribute, which is what keeps base64
+    images and tool payloads out of the output. With include_tools, each
+    tool_use and tool_result block adds one clipped line (see extract_text).
+    thinking and image blocks never contribute.
     """
     turns = []
     try:
@@ -464,7 +466,7 @@ def build_parser():
     index_parser.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
     index_parser.set_defaults(func=cmd_index)
 
-    extract_parser = subparsers.add_parser("extract", help="Write a text-only transcript for one session file.")
+    extract_parser = subparsers.add_parser("extract", help="Write the conversation text of one session file.")
     extract_parser.add_argument("session_file", help="Path to one session .jsonl transcript.")
     extract_parser.add_argument("--out", default=None, help="Output file (default: stdout).")
     extract_parser.add_argument("--grep", default=None, help="Keep only turns matching this term (case-insensitive), plus 1 turn of context either side.")
