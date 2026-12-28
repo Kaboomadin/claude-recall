@@ -227,7 +227,8 @@ class ReminderTests(RecallCase):
             self.NOTE + self.NOTE,
             "<system-reminder>never closed",
             f"{self.NOTE}<command-name>/clear</command-name>",
-            "<command-name>/x</command-name>\n<command-args>y</command-args>",
+            "<command-name>/x</command-name>\n<command-args></command-args>",
+            "<command-message>x</command-message>\n<command-name>/x</command-name>",
         ):
             with self.subTest(content=content):
                 self.assertEqual(self.kept(content), "")
@@ -238,6 +239,32 @@ class ReminderTests(RecallCase):
     def test_tool_result_after_a_reminder_is_kept(self):
         content = [text(self.NOTE), {"type": "tool_result", "content": "exit 0"}]
         self.assertEqual(self.kept(content, "--include-tools"), "[tool result] exit 0")
+
+
+class CommandTests(RecallCase):
+    NAME = "<command-name>/goal</command-name>"
+    MESSAGE = "<command-message>goal</command-message>"
+    ARGS = "<command-args>fix the login page\nand test it</command-args>"
+
+    def test_words_after_a_command_are_kept(self):
+        for content in (
+            f"{self.NAME}\n            {self.MESSAGE}\n            {self.ARGS}",
+            f"{self.MESSAGE}\n{self.NAME}\n{self.ARGS}",
+            f"{ReminderTests.NOTE}\n{self.NAME}{self.ARGS}",
+        ):
+            with self.subTest(content=content):
+                path = self.write("a.jsonl", record("user", content))
+                self.assertIn("]\n/goal fix the login page\nand test it\n", self.extract(path))
+                self.assertEqual(recall.scan_session_file(path)[0], "/goal fix the login page\nand test it")
+
+    def test_search_finds_them(self):
+        self.write("a.jsonl", record("user", f"{self.NAME}{self.ARGS}"))
+        _, out, _ = self.run_cli("search", "login page", "--project-dir", self.project)
+        self.assertIn("/goal fix the login page and test it", out)
+
+    def test_a_message_about_the_tags_is_left_alone(self):
+        path = self.write("a.jsonl", record("user", f"what does {self.NAME} mean?"))
+        self.assertIn(f"what does {self.NAME} mean?", self.extract(path))
 
 
 class SearchTests(RecallCase):
