@@ -107,6 +107,9 @@ newest first, with the last match. It needs no ripgrep:
 python ~/.claude/skills/recall/scripts/recall.py search "proxy workaround"
 ```
 
+Too many hits? `--since 2026-08-01` and `--until 2026-08-31` keep only messages from those days
+(UTC, both days included).
+
 Subagent transcripts are not inline in the session file; they are sibling files under
 `<dir>/<sessionId>/subagents/agent-*.jsonl`. Without `--include-sidechains` that directory is never
 opened.

@@ -15,6 +15,7 @@ renames, or touches them.
 """
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -469,7 +470,9 @@ def cmd_search(args):
     hits = []
     for path in project_dir.glob("*.jsonl"):
         turns = collect_turns(path, include_tools=args.include_tools, focus=args.term)
-        found = [t for t in turns if needle in t["text"].lower()]
+        found = [t for t in turns if needle in t["text"].lower()
+                 and (not args.since or t["ts"][:10] >= args.since)
+                 and (not args.until or t["ts"][:10] <= args.until)]
         if found:
             hits.append((found[-1]["ts"], len(found), path.stem, _clip(found[-1]["text"], 200, args.term)))
 
@@ -478,6 +481,13 @@ def cmd_search(args):
     if not hits:
         print(f"No session mentions: {args.term}")
     return 0
+
+
+def _day(value):
+    try:
+        return datetime.datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date like 2026-08-31: {value}")
 
 
 def build_parser():
@@ -500,6 +510,8 @@ def build_parser():
     search_parser.add_argument("term", help="Text to look for (case-insensitive).")
     search_parser.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
     search_parser.add_argument("--include-tools", action="store_true", help="Also search tool calls and results. These are clipped, so only the first match in a long result is seen.")
+    search_parser.add_argument("--since", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages from this day (UTC) on.")
+    search_parser.add_argument("--until", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages up to and including this day (UTC).")
     search_parser.set_defaults(func=cmd_search)
 
     return parser
