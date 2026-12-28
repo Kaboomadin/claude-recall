@@ -260,6 +260,20 @@ class SearchTests(RecallCase):
         self.assertIn("No session mentions", self.search("npm run"))
         self.assertIn("[tool: Bash] npm run build", self.search("npm run", "--include-tools"))
 
+    def test_since_and_until_include_both_days(self):
+        def on(day, body):
+            return dict(record("user", body), timestamp=f"2026-08-{day}T23:59:00.000Z")
+        self.write("a.jsonl", on("01", "proxy one"), on("02", "proxy two"), on("03", "proxy three"))
+        self.assertIn("a  3 turns\n    proxy three", self.search("proxy"))
+        self.assertIn("a  2 turns\n    proxy three", self.search("proxy", "--since", "2026-08-02"))
+        self.assertIn("a  2 turns\n    proxy two", self.search("proxy", "--until", "2026-08-02"))
+        self.assertIn("a  1 turn\n    proxy two", self.search("proxy", "--since", "2026-08-02", "--until", "2026-08-02"))
+        self.assertIn("No session mentions", self.search("proxy", "--since", "2026-08-04"))
+
+    def test_a_wrong_date_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli("search", "x", "--since", "August", "--project-dir", self.project)
+
     def test_missing_project_fails(self):
         code, _, err = self.run_cli("search", "x", "--project-dir", self.root / "nope")
         self.assertEqual(code, 1)
