@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 # Raise this when titles are derived differently, so old cache files are rebuilt.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 HOME = Path.home()
 PROJECTS_DIR = HOME / ".claude" / "projects"
 CACHE_DIR = HOME / ".claude" / "recall-cache"
@@ -86,6 +86,24 @@ def strip_reminders(text: str) -> str:
     Only this tag: other noise records are noise from start to end.
     """
     return _LEADING_REMINDERS.sub("", text)
+
+
+_COMMAND_TAG = re.compile(r"\s*<command-(name|message|args)>(.*?)</command-\1>", re.DOTALL)
+
+
+def typed_text(text: str) -> str:
+    """What the user typed: without reminders, and a slash command as "/name words".
+
+    A command's record holds nothing but its tags. The words after the command
+    are the user's own ("/goal fix the login page"), so they are kept; a command
+    without words stays noise.
+    """
+    text = strip_reminders(text)
+    if not text.lstrip().startswith(("<command-name>", "<command-message>")):
+        return text
+    tags = dict(_COMMAND_TAG.findall(text))
+    args = tags.get("args", "").strip()
+    return f"{tags.get('name', '').strip()} {args}".strip() if args else ""
 
 
 def is_noise_text(text: str) -> bool:
@@ -243,7 +261,7 @@ def scan_session_file(path: Path):
                 if first_user_text is None and rtype == "user" and not obj.get("isMeta"):
                     message = obj.get("message")
                     if isinstance(message, dict):
-                        text = strip_reminders(extract_text(message.get("content")) or "")
+                        text = typed_text(extract_text(message.get("content")) or "")
                         if text and not is_noise_text(text):
                             first_user_text = text.strip()
     except OSError:
@@ -385,7 +403,7 @@ def collect_turns(path: Path, agent_id=None, skip_sidechain=True, include_tools=
                 message = obj.get("message")
                 if not isinstance(message, dict):
                     continue
-                text = strip_reminders(
+                text = typed_text(
                     extract_text(message.get("content"), include_tools=include_tools, focus=focus) or "")
                 if not text or is_noise_text(text):
                     continue
