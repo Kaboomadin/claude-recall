@@ -582,22 +582,29 @@ def cmd_search(args):
         return 1
 
     needle = term.lower()
+    words = needle.split()
     hits = []
+    loose = []  # all the words in one message, but not as this phrase
     for path in project_dir.glob(pattern):
         turns = collect_turns(path, include_tools=args.include_tools, focus=term)
         if args.include_sidechains:
             turns += collect_subagent_turns(path, include_tools=args.include_tools, focus=term)
             turns.sort(key=lambda t: t["ts"])
-        found = [t for t in turns if needle in t["text"].lower()
-                 and (not args.since or t["ts"][:10] >= args.since)
-                 and (not args.until or t["ts"][:10] <= args.until)]
+        near = [t for t in turns if all(word in t["text"].lower() for word in words)
+                and (not args.since or t["ts"][:10] >= args.since)
+                and (not args.until or t["ts"][:10] <= args.until)]
+        exact = [t for t in near if needle in t["text"].lower()]
+        found = exact or near
         if found:
             # A summary repeats what was said; show the words themselves when they are there.
             last = ([t for t in found if t["role"] != "summary"] or found)[-1]
             name = f"{path.parent.name}/{path.stem}" if args.all_projects else path.stem
-            hits.append((last["ts"], len(found), name,
-                         ("[summary] " if last["role"] == "summary" else "") + _clip(last["text"], 200, term)))
+            (hits if exact else loose).append((last["ts"], len(found), name,
+                         ("[summary] " if last["role"] == "summary" else "") + _clip(last["text"], 200, term if exact else words[0])))
 
+    if loose and not hits:
+        print(f"No session has exactly: {term}. These have all of the words in one message:")
+        hits = loose
     for ts, count, session_id, snippet in sorted(hits, reverse=True):
         print(f"{ts}  {session_id}  {count} turn{'s' if count > 1 else ''}\n    {snippet}")
     if not hits:
@@ -629,7 +636,7 @@ def build_parser():
     extract_parser.set_defaults(func=cmd_extract)
 
     search_parser = subparsers.add_parser("search", help="List the sessions that mention a term, newest first, with the last match.")
-    search_parser.add_argument("term", nargs="+", help="Word or phrase to look for (case-insensitive).")
+    search_parser.add_argument("term", nargs="+", help="Word or phrase to look for (case-insensitive). When no session has the phrase, those with all its words in one message are listed.")
     where = search_parser.add_mutually_exclusive_group()
     where.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
     where.add_argument("--all-projects", action="store_true", help="Search every project, and show which one each session belongs to.")

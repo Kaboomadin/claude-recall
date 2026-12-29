@@ -412,6 +412,19 @@ class SearchTests(RecallCase):
         self.assertIn("    proxy again", out)
         self.assertNotIn("other", out)
 
+    def test_all_the_words_count_when_nobody_wrote_the_phrase(self):
+        self.write("a.jsonl", record("user", "the login page has no limit yet, add a rate", 1))
+        self.write("b.jsonl", record("user", "a rate", 2), record("user", "a limit", 3))
+        out = self.search("rate limit")
+        self.assertIn("No session has exactly: rate limit.", out)
+        self.assertIn("a  1 turn\n    the login page", out)
+        self.assertNotIn("b  ", out)
+        self.write("c.jsonl", record("user", "the rate limit", 4))
+        out = self.search("rate limit")
+        self.assertIn("c  1 turn\n", out)
+        self.assertNotIn("a  1 turn", out)
+        self.assertNotIn("exactly", out)
+
     def test_tools_only_on_request(self):
         self.write("a.jsonl", record("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "npm run build"}}]))
         self.assertIn("No session mentions", self.search("npm run"))
