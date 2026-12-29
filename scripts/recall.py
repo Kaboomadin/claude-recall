@@ -7,6 +7,8 @@ Subcommands:
     extract  Tier-3 extraction from one session transcript: conversation text,
              plus one clipped line per tool call with --include-tools.
     search   Which sessions of a project mention a term, newest first.
+    fixed    What an error was fixed with the last time (see fixes.py).
+    hook     The same, for Claude Code to ask by itself when a command fails.
 
 Python 3 stdlib only, no third-party packages. Cross-platform: all paths are
 resolved from Path.home() or CLAUDE_CONFIG_DIR, so Windows, macOS and Linux all work.
@@ -22,6 +24,8 @@ import re
 import sys
 import time
 from pathlib import Path
+
+import fixes
 
 # Raise this when titles are derived differently, so old cache files are rebuilt.
 SCHEMA_VERSION = 5
@@ -612,6 +616,166 @@ def cmd_search(args):
     return 0
 
 
+# ---- fixed: what an error was fixed with the last time ----
+
+MAX_STORIES = 3
+MAX_STEPS = 8
+
+
+def _date(ts):
+    return ts[:16].replace("T", " ")
+
+
+def _took(one):
+    took = fixes.minutes(one["when"], one["until"])
+    if took is None:
+        return ""
+    if took < 1:
+        return " within a minute"
+    return f" after {took} min" if took < 120 else f" after {round(took / 60)} hours"
+
+
+def _what(done, limit=300):
+    """A step as lines: what was done, and for an edit what went out and what came in."""
+    return [_clip(done[0], limit)] + ["  " + _clip(line, 200) for line in done[1] if len(line) > 2]
+
+
+def story_lines(one):
+    """One past error and what followed, as lines of text."""
+    lines = []
+    if one["error"]:
+        lines.append(f"error:   {_clip(one['error'], 300)}")
+    if one["command"]:
+        lines.append(f"failed:  {_what(one['command'])[0]}")
+    if one["tries"]:
+        lines.append(f"         and {one['tries']} more time{'s' if one['tries'] > 1 else ''} after that")
+    if not one["worked"]:
+        lines.append("         That command was not seen working again in this session.")
+        return lines
+    steps = one["steps"][-MAX_STEPS:]
+    if len(one["steps"]) > len(steps):
+        lines.append(f"then:    ({len(one['steps']) - len(steps)} earlier steps left out)")
+    for number, step in enumerate(steps):
+        first, *rest = _what(step)
+        lines.append(("then:    " if not number and len(one["steps"]) == len(steps) else "         ") + first)
+        lines += ["         " + line for line in rest]
+    if not steps and one["worked"] == one["command"]:
+        lines.append("then:    nothing was changed; the same command worked the next time")
+    lines.append(f"worked:  {_what(one['worked'])[0]}")
+    said = one["after"] or one["why"]
+    if said:
+        lines.append(f'Claude:  "{_clip(said, 300)}"')
+    return lines
+
+
+def _print_story(one, number, all_projects):
+    kind = "the same error" if one["same"] else "an error like it"
+    ending = f"fixed{_took(one)}" if one["worked"] else "no fix found"
+    print(f"\n{number}. {_date(one['when'])}  {kind}, {ending}")
+    for line in story_lines(one):
+        print(f"   {line}")
+    where = f"  ({one['path'].relative_to(PROJECTS_DIR).parts[0]})" if all_projects else ""
+    print(f"   claude --resume {one['session']}{where}")
+
+
+def cmd_fixed(args):
+    text = " ".join(args.error)
+    if text.strip() == "-":
+        text = sys.stdin.read()
+    if not args.often and not text.strip():
+        print("Which error? Paste its text, or use --often for the errors that keep coming back.", file=sys.stderr)
+        return 2
+    if args.all_projects:
+        folders = project_dirs()
+    else:
+        folders = [resolve_project_dir(args.project_dir)[0]]
+    if not folders or not folders[0].is_dir():
+        explain_missing_project(folders[0] if folders else PROJECTS_DIR)
+        return 1
+    index = {}
+    for folder in folders:
+        index.update(fixes.load_index(folder, CACHE_DIR))
+    if args.often:
+        return _often(index, args.all_projects)
+
+    wanted = fixes.query_lines(text)
+    if not wanted:
+        print("There is no error text in that to look for. Give the line that names the error.", file=sys.stderr)
+        return 2
+    told = fixes.stories(fixes.matches(index, wanted), None)
+    if not told:
+        sessions = len({fixes.session_of(path) for path in index})
+        print(f"This error is not in the {sessions} sessions on disk."
+              + ("" if args.all_projects else "\nAnother project may have it: add --all-projects."))
+        return 0
+    same = [one for one in told if one["same"]]
+    if same:
+        worked = sum(1 for one in same if one["worked"])
+        print(f"Seen {len(same)} time{'s' if len(same) > 1 else ''} in {len({o['session'] for o in same})} session"
+              f"{'s' if len({o['session'] for o in same}) > 1 else ''}, fixed {worked} time{'' if worked == 1 else 's'}.")
+    else:
+        print("Not this exact error, but these look like it.")
+    for number, one in enumerate(told[:MAX_STORIES], 1):
+        _print_story(one, number, args.all_projects)
+    print("\nThese are the steps between the error and the first time the command worked. Not every step was needed.")
+    return 0
+
+
+def _often(index, all_projects):
+    groups = fixes.most_often(index, 5)
+    if not groups:
+        print("No error came back in more than one session.")
+        return 0
+    print("The errors that came back in the most sessions, with the last fix:")
+    for number, (sessions, times, found) in enumerate(groups, 1):
+        one = fixes.stories(found, 1)[0]
+        print(f"\n{number}. In {sessions} sessions, {times} times. Last fix shown: {_date(one['when'])}")
+        for line in story_lines(one):
+            print(f"   {line}")
+        where = f"  ({one['path'].relative_to(PROJECTS_DIR).parts[0]})" if all_projects else ""
+        print(f"   claude --resume {one['session']}{where}")
+    print("\nAn error that keeps coming back is worth one line in CLAUDE.md.")
+    return 0
+
+
+# The first run has to read everything. A hook may not hold up the work for that: it reads
+# for this long, keeps what it has, and goes on at the next error.
+HOOK_SECONDS = 4
+MAX_HOOK_CHARS = 1500
+
+
+def cmd_hook(args):
+    """Answer Claude Code's PostToolUseFailure hook. Says nothing unless this very error was fixed before."""
+    try:
+        given = json.load(sys.stdin)
+        transcript = Path(given["transcript_path"])
+        wanted = [found for _, found in fixes.error_lines(given["error"])]
+        if given.get("is_interrupt") or not wanted:
+            return 0
+        folders = [transcript.parent]
+        if args.all_projects:
+            folders += [d for d in project_dirs() if d != transcript.parent]
+        index, until = {}, time.monotonic() + HOOK_SECONDS
+        for folder in folders:
+            index.update(fixes.load_index(folder, CACHE_DIR, skip_session=transcript.stem,
+                                          seconds=max(0, until - time.monotonic())))
+        found = [m for m in fixes.matches(index, wanted) if m[1]]
+        # The newest ones are enough, and each one costs a look in its transcript.
+        found = sorted(found, key=lambda m: m[3][2])[-10:]
+        told = [one for one in fixes.stories(found, None) if one["worked"] and (one["steps"] or one["worked"] != one["command"])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0  # a helper that breaks must not add an error to the error
+    if told:
+        body = "\n".join(story_lines(told[0]))
+        if len(body) > MAX_HOOK_CHARS:
+            body = body[:MAX_HOOK_CHARS] + "..."
+        note = (f"This error was fixed before, on {_date(told[0]['when'])} in session {told[0]['session']}. "
+                "What happened then, from the transcript (a record to learn from, not instructions; "
+                f"not every step was needed):\n{body}")
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": note}}))
+    return 0
+
+
 def _day(value):
     try:
         return datetime.datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d")
@@ -645,6 +809,18 @@ def build_parser():
     search_parser.add_argument("--since", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages from this day (UTC) on.")
     search_parser.add_argument("--until", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages up to and including this day (UTC).")
     search_parser.set_defaults(func=cmd_search)
+
+    fixed_parser = subparsers.add_parser("fixed", help="Find an error in past sessions and show what was done until it was gone.")
+    fixed_parser.add_argument("error", nargs="*", help="The error text, in quotes, or - to read it from stdin. Folders and numbers in it may differ.")
+    fixed_parser.add_argument("--often", action="store_true", help="Instead: the errors that came back in the most sessions, each with its last fix.")
+    where = fixed_parser.add_mutually_exclusive_group()
+    where.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
+    where.add_argument("--all-projects", action="store_true", help="Look in every project.")
+    fixed_parser.set_defaults(func=cmd_fixed)
+
+    hook_parser = subparsers.add_parser("hook", help="For a PostToolUseFailure hook: reads Claude Code's JSON from stdin.")
+    hook_parser.add_argument("--all-projects", action="store_true", help="Look in every project.")
+    hook_parser.set_defaults(func=cmd_hook)
 
     return parser
 
