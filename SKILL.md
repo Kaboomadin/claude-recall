@@ -123,6 +123,7 @@ rg -l "<term>" ~/.claude/projects/<slug>/*.jsonl
 
    Without ripgrep: `python <skill-dir>/scripts/recall.py search "<term>"`. It lists the sessions that
    mention the term in conversation, newest first; `--include-tools` also looks in tool calls, `--include-sidechains` in the work of subagents.
+   Not sure which project it was? Add `--all-projects`; each hit then starts with its project folder.
    When the question names a period, add `--since YYYY-MM-DD` and `--until YYYY-MM-DD`.
 
 ## Hard rules

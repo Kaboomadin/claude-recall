@@ -313,6 +313,14 @@ class SearchTests(RecallCase):
         self.assertIn("No session mentions", self.search("proxy"))
         self.assertIn("a  1 turn\n    the proxy is fine", self.search("proxy", "--include-sidechains"))
 
+    def test_all_projects_names_the_project(self):
+        self.write("a.jsonl", record("user", "the proxy here", 1))
+        self.write("../C--other/b.jsonl", record("user", "the Proxy there", 2))
+        self.assertNotIn("there", self.search("proxy"))
+        code, out, _ = self.run_cli("search", "proxy", "--all-projects")
+        self.assertEqual(code, 0)
+        self.assertLess(out.index("C--other/b  1 turn\n    the Proxy there"), out.index("C--demo/a  1 turn\n"))
+
     def test_since_and_until_include_both_days(self):
         def on(day, body):
             return dict(record("user", body), timestamp=f"2026-08-{day}T23:59:00.000Z")

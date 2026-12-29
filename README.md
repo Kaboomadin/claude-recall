@@ -109,7 +109,7 @@ python ~/.claude/skills/recall/scripts/recall.py search "proxy workaround"
 
 Too many hits? `--since 2026-08-01` and `--until 2026-08-31` keep only messages from those days
 (UTC, both days included). `--include-tools` and `--include-sidechains` widen the search to tool calls and
-to the work of subagents.
+to the work of subagents. `--all-projects` looks in every project instead of only the current one.
 
 Subagent transcripts are not inline in the session file; they are sibling files under
 `<dir>/<sessionId>/subagents/agent-*.jsonl`. Without `--include-sidechains` that directory is never
