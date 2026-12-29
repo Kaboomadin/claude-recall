@@ -662,6 +662,8 @@ def story_lines(one):
     if not steps and one["worked"] == one["command"]:
         lines.append("then:    nothing was changed; the same command worked the next time")
     lines.append(f"worked:  {_what(one['worked'])[0]}")
+    if one["back"]:
+        lines.append(f"but:     the same error came back in {one['back']} later session{'s' if one['back'] > 1 else ''}")
     said = one["after"] or one["why"]
     if said:
         lines.append(f'Claude:  "{_clip(said, 300)}"')
@@ -670,7 +672,7 @@ def story_lines(one):
 
 def _print_story(one, number, all_projects):
     kind = "the same error" if one["same"] else "an error like it"
-    ending = f"fixed{_took(one)}" if one["worked"] else "no fix found"
+    ending = "no fix found" if not one["worked"] else f"gone{_took(one)}, but it came back" if one["back"] else f"fixed{_took(one)}"
     print(f"\n{number}. {_date(one['when'])}  {kind}, {ending}")
     for line in story_lines(one):
         print(f"   {line}")
@@ -710,7 +712,7 @@ def cmd_fixed(args):
         return 0
     same = [one for one in told if one["same"]]
     if same:
-        worked = sum(1 for one in same if one["worked"])
+        worked = sum(1 for one in same if one["worked"] and not one["back"])
         print(f"Seen {len(same)} time{'s' if len(same) > 1 else ''} in {len({o['session'] for o in same})} session"
               f"{'s' if len({o['session'] for o in same}) > 1 else ''}, fixed {worked} time{'' if worked == 1 else 's'}.")
     else:
@@ -729,7 +731,7 @@ def _often(index, all_projects):
     print("The errors that came back in the most sessions, with the last fix:")
     for number, (sessions, times, found) in enumerate(groups, 1):
         one = fixes.stories(found, 1)[0]
-        print(f"\n{number}. In {sessions} sessions, {times} times. Last fix shown: {_date(one['when'])}")
+        print(f"\n{number}. In {sessions} sessions, {times} times. {'Last fix shown' if one['worked'] else 'Never fixed, last seen'}: {_date(one['when'])}")
         for line in story_lines(one):
             print(f"   {line}")
         where = f"  ({one['path'].relative_to(PROJECTS_DIR).parts[0]})" if all_projects else ""

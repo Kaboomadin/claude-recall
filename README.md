@@ -153,6 +153,8 @@ Seen 1 time in 1 session, fixed 1 time.
 - Folders, line numbers and other numbers may differ. The same error in another file is the same error.
 - "Fixed" means that the same command, or a wider one, worked later in that session. Other tests that pass
   do not count. An error that never went away is shown as such.
+- When the same error turns up again later in that session, it was not fixed yet. When it turns up in a later
+  session, the answer says so.
 - It shows every change in between, so some steps had nothing to do with it. It is a record, not a proof.
 - For a long error, use `fixed -` and give the text on stdin. `--all-projects` looks in every project.
 

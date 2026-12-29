@@ -111,6 +111,41 @@ class FixedTests(FixedCase):
         self.save("a.jsonl", Talk().run("npm test", "Exit code 1\nError: connect ECONNRESET registry", True).run("npm test", "ok"))
         self.assertIn("nothing was changed; the same command worked the next time", self.fixed("ECONNRESET"))
 
+    def test_an_error_that_came_back_in_the_same_session_was_not_fixed(self):
+        broken = "app.tsx(1,8): error TS2882: Cannot find module '../global.css'"
+        self.save("a.jsonl", Talk().run("npx tsc", broken, True).edit("a.ts", "1", "2").run("npx tsc", "ok")
+                  .edit("b.ts", "1", "2").run("npx tsc", broken, True))
+        self.assertIn("no fix found", self.fixed("Cannot find module '../global.css'"))
+        self.save("a.jsonl", Talk().run("npx tsc", broken, True).edit("a.ts", "1", "2").run("npx tsc", "ok")
+                  .run("npx tsc", broken, True).edit("css.d.ts", "", "declare module '*.css'").run("npx tsc", "ok"))
+        out = self.fixed("Cannot find module '../global.css'")
+        self.assertIn("fixed 1 time.", out)
+        self.assertIn("css.d.ts", out)
+
+    def test_another_script_that_runs_is_not_the_command_that_failed(self):
+        broken = "app.tsx(1,8): error TS2882: Cannot find module '../global.css'"
+        script = "python - <<'E'\nprint({})\nE\n"
+        self.save("a.jsonl", Talk().run(script.format(1) + "npx tsc | tail -5", broken).run(script.format(2), "2"))
+        self.assertIn("no fix found", self.fixed("Cannot find module '../global.css'"))
+        # The type check came first and its error is in the output of the whole chain
+        self.save("a.jsonl", Talk().run("npx tsc; npm run lint", broken).run("npm run lint", "ok"))
+        self.assertIn("no fix found", self.fixed("Cannot find module '../global.css'"))
+
+    def test_says_when_the_error_came_back_in_a_later_session(self):
+        self.save("a.jsonl", express(1))
+        self.assertNotIn("came back", self.fixed("Cannot find module 'express'"))
+        self.save("b.jsonl", express(4))
+        out = self.fixed("Cannot find module 'express'")
+        self.assertEqual(out.count("came back in 1 later session\n"), 1)
+        self.assertLess(out.index("--resume b"), out.index("came back"))
+        self.assertIn("gone after 9 min, but it came back", out)
+        self.assertIn("Seen 2 times in 2 sessions, fixed 1 time.", out)
+
+    def test_an_error_that_is_only_filtered_away_is_not_fixed(self):
+        broken = "app.tsx(1,8): error TS2882: Cannot find module '../global.css'"
+        self.save("a.jsonl", Talk().run("npx tsc | grep -v node_modules", broken).run("npx tsc | grep cart", ""))
+        self.assertIn("no fix found", self.fixed("Cannot find module '../global.css'"))
+
     def test_a_pipe_that_hides_the_exit_code(self):
         self.save("a.jsonl", Talk().run("npx tsc | tail -5", "cart.ts(1,1): error TS2304: Cannot find name 'Cart'")
                   .edit("cart.ts", "", "import { Cart } from './types'").run("npx tsc | tail -5"))
@@ -201,6 +236,9 @@ class WordsTests(unittest.TestCase):
             ("pytest", "pytest tests/test_a.py"),
             ("cd app && git add a.py && git push", "cd app && git add a.py"),
             ("ls missing", "ls"),
+            ("for f in *.py; do cat $f; done", "for d in a b; do ls $d; done"),
+            ("python - <<'E'\nprint(1)\nE", "python - <<'E'\nprint(2)\nE"),
+            ("python tools/a.py", "python -c 'print(2)'"),
         ):
             self.assertFalse(works(broken, now), (broken, now))
 

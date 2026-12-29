@@ -20,7 +20,7 @@ import time
 import zlib
 from pathlib import Path
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 MAX_LINES = 8          # error lines kept per failure
 MAX_CALLS = 300        # how far to look for the moment it worked
 MAX_RECORD = 2_000_000  # longer lines are pictures and whole files
@@ -33,8 +33,11 @@ LOOKING = {"Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "
 LOOKING_PROGRAMS = {
     "cd", "echo", "printf", "ls", "dir", "cat", "head", "tail", "less", "grep", "rg", "sed", "awk", "find", "wc", "sort",
     "uniq", "cut", "tr", "jq", "diff", "which", "where", "pwd", "sleep", "true", "date", "tee", "export", "set", "test", "[",
+    "for", "while", "until", "case", "esac", "done", "fi", "in", "function", "read", "break", "continue", "local", "exit",
     "type", "get-content", "get-childitem", "select-string", "select-object", "write-output", "set-location"}
 LOOKING_GIT = {"status", "log", "diff", "show", "blame", "grep", "branch", "rev-parse", "ls-files"}
+# Without a file these run whatever is typed in the command, so two of them are the same only with the same text.
+INTERPRETERS = {"python", "py", "node", "deno", "bun", "ruby", "perl", "php", "bash", "sh", "zsh", "pwsh", "powershell"}
 WRAPPERS = {"sudo", "time", "nice", "timeout", "nohup", "exec", "env", "command", "then", "do", "else", "if", "!", "&"}
 
 # Answers of the user or of the host, not of the tool.
@@ -117,19 +120,30 @@ def keys(name, given):
     if name not in SHELLS:
         target = given.get("file_path") or given.get("path") or given.get("url") or ""
         return [(name, {_last(str(target))} if target else set())]
-    command = re.sub(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'|[\d&]?>+\s*[^\s;|&]+|\d>&\d", " ", str(given.get("command") or ""))
-    return [(parts[0], {_last(w) for w in parts[1:]
+    typed = str(given.get("command") or "")
+    command = re.sub(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'|[\d&]?>+\s*[^\s;|&]+|\d>&\d", " ", typed)
+    found = [(parts[0], {_last(w) for w in parts[1:]
                         if (not w.startswith("-") or w == "-m") and not re.match(r"[<&]|\d+$", w)})
             for parts in segments(command) if not only_looks(parts)]
+    return [(program, its or {f"typed {zlib.crc32(typed.encode('utf-8', 'replace'))}"}) if program in INTERPRETERS else (program, its)
+            for program, its in found]
 
 
-def works_again(broken, now):
+def works_again(broken, now, every=False):
     """Is `now` the command that failed, or more of the same? Other tests that pass prove nothing.
 
     "pytest" after "pytest test_a.py" does; the other way round does not. Of a chain like
-    "add && commit && push" the last one counts.
+    "add && commit && push" the last one counts; with `every`, all of them: then the chain ended
+    well and only its output held the error, so which part it came from is unknown.
     """
-    return bool(broken) and any(program == broken[-1][0] and its <= broken[-1][1] for program, its in now)
+    return bool(broken) and all(any(program == name and its <= given for program, its in now)
+                                for name, given in (broken if every else broken[-1:]))
+
+
+def filters(name, given):
+    """The parts of a command that let only some lines through, such as `| grep cart`."""
+    typed = str(given.get("command") or "") if name in SHELLS and isinstance(given, dict) else ""
+    return {part.strip() for part in re.findall(r"\|\s*((?:e?grep|rg|findstr|select-string)\b[^|;&\n]*)", typed, re.I)}
 
 
 def result_text(block):
@@ -283,13 +297,17 @@ def minutes(start, end):
     return max(0, round((two - one).total_seconds() / 60))
 
 
-def story(path, failure, line=None):
-    """What happened after this failure, up to the first time the same command worked."""
+def story(path, failure, line=None, last_seen=-1):
+    """What happened after this failure, up to the first time the same command worked for good.
+
+    `last_seen` is where the same error stands for the last time in this transcript. A command
+    that works before that place fixed nothing: the error came back.
+    """
     at, call_id, when, marks = failure
     told = {"path": path, "session": session_of(path), "when": when, "command": None, "error": None, "steps": [],
             "tries": 0, "worked": None, "until": None, "why": None, "after": None}
-    calls, mine, said, count = {}, None, None, 0
-    for _, record in records(path, at):
+    calls, mine, said, count, hidden, shown = {}, None, None, 0, False, set()
+    for offset, record in records(path, at):
         if told["worked"]:
             # Only what Claude says right after it; a new question is another subject.
             if record.get("type") == "user" and not blocks(record):
@@ -313,16 +331,17 @@ def story(path, failure, line=None):
                 name, given, before = calls.pop(block["tool_use_id"])
                 errors = failed(name, given, block)
                 if block["tool_use_id"] == call_id:
-                    mine = keys(name, given)
+                    mine, hidden, shown = keys(name, given), not block.get("is_error"), filters(name, given)
                     told["command"] = describe(name, given)
                     told["error"] = next((text for text, w in errors if line is None or mark(w) == line), None)
                     continue
                 if mine is None:
                     continue
-                again = works_again(mine, keys(name, given))
+                again = works_again(mine, keys(name, given), hidden)
                 if again and (errors or block.get("is_error")):
                     told["tries"] += 1
-                elif again:
+                # A new filter may just hide the error
+                elif again and offset > last_seen and filters(name, given) <= shown:
                     told["worked"], told["until"] = describe(name, given), record.get("timestamp") or ""
                     break
                 elif not block.get("is_error") and not errors and changes(name, given):
@@ -352,12 +371,21 @@ def describe(name, given):
 def stories(found, limit):
     """The stories behind the matches, the best first. One error that kept coming back until it
     was fixed is one story, not one for every try."""
-    told, done = [], {}
-    for score, same, path, failure, line in sorted(found, key=lambda f: (str(f[2]), f[3][0])):
+    told, done, last, seen = [], {}, {}, {}
+    found = sorted(found, key=lambda f: (str(f[2]), f[3][0]))
+    for match in found:
+        last[(match[2], tuple(match[4]))] = match
+        seen.setdefault(tuple(match[4]), {}).setdefault(session_of(match[2]), []).append(match[3][2])
+    for score, same, path, failure, line in found:
         if failure[2] <= done.get(path, ""):
             continue
-        one = story(path, failure, line)
+        final = last[(path, tuple(line))][3]
+        one = story(path, failure, line, final[0])
+        if not one["worked"] and final[0] != failure[0]:  # too far apart to follow: then from the last time it was seen
+            one = story(path, final, line, final[0])
         one["same"] = same
+        one["back"] = sum(1 for session, times in seen[tuple(line)].items()
+                          if one["until"] and session != one["session"] and max(times) > one["until"])
         # Not fixed: later failures in this session are the same unfinished story.
         done[path] = one["until"] or "9999"
         told.append(one)
