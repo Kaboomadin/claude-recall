@@ -86,6 +86,18 @@ class IndexTests(RecallCase):
         self.assertEqual(sessions["a"]["title"], "Dropping Postgres")
         self.assertEqual(sessions["a"]["titleSource"], "ai-title")
 
+    def test_name_given_by_the_user_beats_the_ai_title(self):
+        self.write(
+            "a.jsonl",
+            record("user", "hi", 1),
+            {"type": "custom-title", "customTitle": "Old name"},
+            {"type": "ai-title", "aiTitle": "Greeting"},
+            {"type": "custom-title", "customTitle": "Proxy work"},
+        )
+        _, sessions, _ = self.index()
+        self.assertEqual(sessions["a"]["title"], "Proxy work")
+        self.assertEqual(sessions["a"]["titleSource"], "custom-title")
+
     def test_title_skips_noise_and_meta(self):
         self.write(
             "a.jsonl",
@@ -286,6 +298,20 @@ class SearchTests(RecallCase):
         self.write("a.jsonl", record("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "npm run build"}}]))
         self.assertIn("No session mentions", self.search("npm run"))
         self.assertIn("[tool: Bash] npm run build", self.search("npm run", "--include-tools"))
+
+    def test_text_written_into_a_file_is_found(self):
+        edit = {"file_path": "C:\\app\\login.py", "old_string": "x", "new_string": "a = 1\n" * 200 + "retry_limit = 5"}
+        self.write("a.jsonl", record("assistant", [{"type": "tool_use", "name": "Edit", "input": edit}]))
+        out = self.search("retry_limit", "--include-tools")
+        self.assertIn("a  1 turn\n", out)
+        self.assertIn("retry_limit = 5", out)
+        self.assertIn("[tool: Edit] C:\\app\\login.py\n", self.extract(self.project / "a.jsonl", "--include-tools"))
+
+    def test_subagents_only_on_request(self):
+        self.write("a.jsonl", record("user", "main", 1))
+        self.write("a/subagents/agent-7.jsonl", record("assistant", "the proxy is fine", 2, isSidechain=True))
+        self.assertIn("No session mentions", self.search("proxy"))
+        self.assertIn("a  1 turn\n    the proxy is fine", self.search("proxy", "--include-sidechains"))
 
     def test_since_and_until_include_both_days(self):
         def on(day, body):
