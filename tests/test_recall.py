@@ -373,6 +373,30 @@ class CommandTests(RecallCase):
         self.assertIn(f"what does {self.NAME} mean?", self.extract(path))
 
 
+class SummaryTests(RecallCase):
+    """After compaction Claude Code writes its summary as a user record."""
+
+    SUMMARY = record("user", "This session is being continued. The user wants the PROXY fixed.", 5, isCompactSummary=True)
+
+    def test_is_not_shown_as_the_users_words(self):
+        path = self.write("a.jsonl", record("user", "fix it", 1), self.SUMMARY)
+        out = self.extract(path)
+        self.assertIn("[user 2026-01-01T10:01", out)
+        self.assertIn("[summary 2026-01-01T10:05", out)
+        self.assertNotIn("[user 2026-01-01T10:05", out)
+
+    def test_is_never_the_title(self):
+        self.write("a.jsonl", self.SUMMARY, record("user", "now the login page", 6))
+        self.assertEqual(recall.scan_session_file(self.project / "a.jsonl")[0], "now the login page")
+
+    def test_search_shows_the_words_themselves_when_it_can(self):
+        self.write("a.jsonl", record("user", "the proxy fails", 1), self.SUMMARY)
+        self.write("b.jsonl", self.SUMMARY)
+        _, out, _ = self.run_cli("search", "proxy", "--project-dir", self.project)
+        self.assertIn("a  2 turns\n    the proxy fails", out)
+        self.assertIn("b  1 turn\n    [summary] This session", out)
+
+
 class SearchTests(RecallCase):
     def search(self, *argv):
         code, out, _ = self.run_cli("search", *argv, "--project-dir", self.project)
