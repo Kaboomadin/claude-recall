@@ -506,14 +506,17 @@ def cmd_extract(args):
 
 
 def cmd_search(args):
-    project_dir, _ = resolve_project_dir(args.project_dir)
+    if args.all_projects:
+        project_dir, pattern = PROJECTS_DIR, "*/*.jsonl"
+    else:
+        project_dir, pattern = resolve_project_dir(args.project_dir)[0], "*.jsonl"
     if not project_dir.is_dir():
         print(f"Project dir not found: {project_dir}", file=sys.stderr)
         return 1
 
     needle = args.term.lower()
     hits = []
-    for path in project_dir.glob("*.jsonl"):
+    for path in project_dir.glob(pattern):
         turns = collect_turns(path, include_tools=args.include_tools, focus=args.term)
         if args.include_sidechains:
             turns += collect_subagent_turns(path, include_tools=args.include_tools, focus=args.term)
@@ -522,7 +525,8 @@ def cmd_search(args):
                  and (not args.since or t["ts"][:10] >= args.since)
                  and (not args.until or t["ts"][:10] <= args.until)]
         if found:
-            hits.append((found[-1]["ts"], len(found), path.stem, _clip(found[-1]["text"], 200, args.term)))
+            name = f"{path.parent.name}/{path.stem}" if args.all_projects else path.stem
+            hits.append((found[-1]["ts"], len(found), name, _clip(found[-1]["text"], 200, args.term)))
 
     for ts, count, session_id, snippet in sorted(hits, reverse=True):
         print(f"{ts}  {session_id}  {count} turn{'s' if count > 1 else ''}\n    {snippet}")
@@ -556,7 +560,9 @@ def build_parser():
 
     search_parser = subparsers.add_parser("search", help="List the sessions that mention a term, newest first, with the last match.")
     search_parser.add_argument("term", help="Text to look for (case-insensitive).")
-    search_parser.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
+    where = search_parser.add_mutually_exclusive_group()
+    where.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
+    where.add_argument("--all-projects", action="store_true", help="Search every project, and show which one each session belongs to.")
     search_parser.add_argument("--include-tools", action="store_true", help="Also search tool calls and results. These are clipped, so only the first match in a long result is seen.")
     search_parser.add_argument("--include-sidechains", action="store_true", help="Also search the transcripts of subagents.")
     search_parser.add_argument("--since", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages from this day (UTC) on.")
