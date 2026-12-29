@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -168,6 +169,99 @@ class IndexTests(RecallCase):
     def test_slug_takes_the_casing_on_disk(self):
         self.assertEqual(recall.derive_slug("c:\\demo"), "C--demo")
         self.assertEqual(recall.derive_slug("/home/me/new.app"), "-home-me-new-app")
+
+
+class FirstUseTests(RecallCase):
+    """What somebody runs into between the README and the first answer."""
+
+    def start_in(self, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        before = os.getcwd()
+        os.chdir(folder)
+        self.addCleanup(os.chdir, before)
+        return Path.cwd()
+
+    def folder_for(self, cwd):
+        made = recall.PROJECTS_DIR / recall.derive_slug(str(cwd))
+        made.mkdir(parents=True)
+        return made
+
+    def test_wrong_folder_lists_the_ones_with_sessions(self):
+        self.start_in(self.root / "elsewhere")
+        for command in (["index"], ["search", "x"]):
+            code, _, err = self.run_cli(*command)
+            self.assertEqual(code, 1)
+            self.assertIn(f'--project-dir "{self.project}"', err)
+
+    def test_subfolder_names_the_project_above_it_first(self):
+        shop = self.start_in(self.root / "shop")
+        above = self.folder_for(shop)
+        for i in range(6):
+            (recall.PROJECTS_DIR / f"newer-{i}").mkdir()
+        self.start_in(shop / "src" / "deep")
+        _, _, err = self.run_cli("index")
+        self.assertEqual(err.split("--project-dir ")[1].strip(), f'"{above}"')
+        self.assertIn("(3 more in", err)
+
+    def test_no_sessions_at_all_says_so(self):
+        with mock.patch.object(recall, "PROJECTS_DIR", self.root / "none"):
+            code, _, err = self.run_cli("index")
+        self.assertEqual(code, 1)
+        self.assertIn("no recorded sessions", err)
+        self.assertIn("CLAUDE_CONFIG_DIR", err)
+
+    def test_folder_name_is_enough(self):
+        self.write("a.jsonl", record("user", "hello"))
+        code, out, _ = self.run_cli("index", "--project-dir", "C--demo")
+        self.assertEqual(code, 0)
+        self.assertIn("Indexed 1 sessions", out)
+
+    def test_config_dir_is_followed(self):
+        config = self.root / "work config"
+        project = config / "projects" / "mine"
+        project.mkdir(parents=True)
+        (project / "a.jsonl").write_text(json.dumps(record("user", "moved")), encoding="utf-8")
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_PROJECT_DIR_NAME="mine")
+        done = subprocess.run([sys.executable, recall.__file__, "index"], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Indexed 1 sessions", done.stdout)
+        self.assertTrue((config / "recall-cache" / "mine.json").is_file())
+
+    def test_long_folder_name_is_found_by_its_start(self):
+        long = "/home/me/" + "a" * 300
+        cut = recall.PROJECTS_DIR / (recall.derive_slug(long)[:200] + "-1x2y3z")
+        try:
+            cut.mkdir()
+        except OSError:
+            self.skipTest("this system does not allow a path this long")
+        self.assertEqual(recall.derive_slug(long), cut.name)
+        cut.with_name(cut.name[:-1] + "q").mkdir()
+        self.assertNotEqual(recall.derive_slug(long), cut.name)
+
+    def test_extract_takes_the_id_that_search_prints(self):
+        self.write("a-1.jsonl", record("user", "the proxy"))
+        self.assertIn("the proxy", self.extract("a-1"))
+        self.assertIn("the proxy", self.extract("C--demo/a-1"))
+
+    def test_grep_without_a_match_says_so(self):
+        path = self.write("a.jsonl", record("user", "hello"))
+        code, out, err = self.run_cli("extract", path, "--grep", "nope")
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("No turn in this session mentions: nope", err)
+        self.assertIn("--include-tools", err)
+
+    def test_search_words_without_quotes(self):
+        self.write("a.jsonl", record("user", "the proxy workaround"))
+        code, out, _ = self.run_cli("search", "proxy", "workaround", "--project-dir", self.project)
+        self.assertEqual(code, 0)
+        self.assertIn("a  1 turn", out)
+
+    def test_searches_that_cannot_match_are_refused(self):
+        self.write("a.jsonl", record("user", "hello"))
+        for words in ([""], ["x", "--since", "2026-09-01", "--until", "2026-08-01"]):
+            code, out, err = self.run_cli("search", *words, "--project-dir", self.project)
+            self.assertEqual((code, out), (2, ""))
+            self.assertTrue(err)
 
 
 class ExtractTests(RecallCase):

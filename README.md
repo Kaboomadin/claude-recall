@@ -29,7 +29,7 @@ Either drop the folder in yourself:
 
 ```
 # personal (all projects)
-git clone https://github.com/Kaboomadin/claude-recall ~/.claude/skills/recall
+git clone https://github.com/Kaboomadin/claude-recall "$HOME/.claude/skills/recall"
 
 # or per project
 git clone https://github.com/Kaboomadin/claude-recall .claude/skills/recall
@@ -41,24 +41,28 @@ Or via the skills CLI:
 npx skills add Kaboomadin/claude-recall --skill recall --agent claude-code
 ```
 
+The commands on this page work as they are in PowerShell, Git Bash, and any shell on macOS and Linux.
+They write `$HOME` because PowerShell hands `~` to other programs unchanged. In `cmd`, use `%USERPROFILE%`.
+
 ## First run
 
-Build the index once. It is incremental afterwards, keyed on mtime and size:
+Go to a folder where you have used Claude Code, and build the index once. It is incremental afterwards,
+keyed on mtime and size. On macOS and Linux the command is usually `python3`:
 
 ```
-python ~/.claude/skills/recall/scripts/recall.py index
+python "$HOME/.claude/skills/recall/scripts/recall.py" index
 ```
 
 **Read what it prints.** It reports the project directory, the slug, and the number of sessions
-indexed. If it says **0 sessions**, the slug derived from your working directory does not match the
-directory on disk. List them and pass the right one:
+indexed. Claude Code keeps sessions per folder it was started in, so in any other folder this says
+**Project dir not found** and lists the folders that do have sessions. Go to the right one, or pass it:
 
 ```
-ls ~/.claude/projects/
-python ~/.claude/skills/recall/scripts/recall.py index --project-dir "<the right one>"
+python "$HOME/.claude/skills/recall/scripts/recall.py" index --project-dir "<the right one>"
 ```
 
 The cache lands at `~/.claude/recall-cache/<slug>.json`. It is regenerated, never hand-edited.
+If you moved Claude Code's folder with `CLAUDE_CONFIG_DIR`, the script reads and writes there instead.
 
 ## Use
 
@@ -104,7 +108,14 @@ When you know a word but not the session, `search` lists every session of the pr
 newest first, with the last match. It needs no ripgrep:
 
 ```
-python ~/.claude/skills/recall/scripts/recall.py search "proxy workaround"
+python "$HOME/.claude/skills/recall/scripts/recall.py" search "proxy workaround"
+```
+
+Each hit starts with its time and session id. Read more of it, or open the session again:
+
+```
+python "$HOME/.claude/skills/recall/scripts/recall.py" extract <session id> --grep "proxy workaround"
+claude --resume <session id>
 ```
 
 Too many hits? `--since 2026-08-01` and `--until 2026-08-31` keep only messages from those days

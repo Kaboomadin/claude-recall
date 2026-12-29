@@ -9,7 +9,7 @@ Subcommands:
     search   Which sessions of a project mention a term, newest first.
 
 Python 3 stdlib only, no third-party packages. Cross-platform: all paths are
-resolved from Path.home(), so Windows, macOS and Linux all work.
+resolved from Path.home() or CLAUDE_CONFIG_DIR, so Windows, macOS and Linux all work.
 Transcripts under ~/.claude/projects are read-only: this script never writes,
 renames, or touches them.
 """
@@ -25,9 +25,11 @@ from pathlib import Path
 
 # Raise this when titles are derived differently, so old cache files are rebuilt.
 SCHEMA_VERSION = 4
-HOME = Path.home()
-PROJECTS_DIR = HOME / ".claude" / "projects"
-CACHE_DIR = HOME / ".claude" / "recall-cache"
+CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+PROJECTS_DIR = CONFIG_DIR / "projects"
+CACHE_DIR = CONFIG_DIR / "recall-cache"
+# Claude Code cuts longer folder names here and adds a hash of the whole path.
+MAX_SLUG = 200
 
 # Command-wrapper / control-string noise that must not become a title, and
 # must never be extracted as if it were conversation.
@@ -55,11 +57,41 @@ def derive_slug(cwd_path: str) -> str:
     the derived string if no match exists yet.
     """
     derived = re.sub(r"[^a-zA-Z0-9]", "-", cwd_path)
-    if PROJECTS_DIR.is_dir():
-        for entry in PROJECTS_DIR.iterdir():
-            if entry.is_dir() and entry.name.lower() == derived.lower():
-                return entry.name
+    names = [entry.name for entry in project_dirs()]
+    for name in names:
+        if name.lower() == derived.lower():
+            return name
+    if len(derived) > MAX_SLUG:
+        start = derived[:MAX_SLUG].lower()
+        cut = [name for name in names if name.lower().startswith(start)]
+        if len(cut) == 1:  # with more than one, only the hash tells them apart
+            return cut[0]
     return derived
+
+
+def project_dirs():
+    return [entry for entry in PROJECTS_DIR.iterdir() if entry.is_dir()] if PROJECTS_DIR.is_dir() else []
+
+
+def explain_missing_project(project_dir):
+    """Say why there is nothing to search, and which folders can be."""
+    print(f"Project dir not found: {project_dir}", file=sys.stderr)
+    dirs = project_dirs()
+    if not dirs:
+        print(f"Claude Code has no recorded sessions in {PROJECTS_DIR}."
+              "\nIf it keeps them somewhere else, set CLAUDE_CONFIG_DIR to that folder.", file=sys.stderr)
+        return
+    # Started in a subfolder: the project is the nearest folder above this one.
+    by_name = {entry.name.lower(): entry for entry in dirs}
+    above = [by_name[slug] for slug in (re.sub(r"[^a-zA-Z0-9]", "-", str(p)).lower() for p in Path.cwd().parents)
+             if slug in by_name][:1]
+    newest = sorted((d for d in dirs if d not in above), key=lambda d: d.stat().st_mtime, reverse=True)
+    print("Claude Code keeps sessions per folder it was started in. Run this from that folder,"
+          "\nor pass one of these:", file=sys.stderr)
+    for entry in (above + newest)[:5]:
+        print(f'  --project-dir "{entry}"', file=sys.stderr)
+    if len(dirs) > 5:
+        print(f"  ({len(dirs) - 5} more in {PROJECTS_DIR})", file=sys.stderr)
 
 
 def resolve_project_dir(project_dir_arg):
@@ -67,10 +99,17 @@ def resolve_project_dir(project_dir_arg):
 
     --project-dir, when given, is treated as already resolved: cwd-based
     slug derivation is skipped entirely, and the slug is just its basename.
+    A bare name from the projects folder is enough.
     """
     if project_dir_arg:
-        p = Path(project_dir_arg)
+        p = Path(project_dir_arg).expanduser()
+        if not p.is_dir() and (PROJECTS_DIR / project_dir_arg).is_dir():
+            p = PROJECTS_DIR / project_dir_arg
         return p, p.name
+    # Claude Code only looks at the name when the folder is set too.
+    chosen = os.environ.get("CLAUDE_CODE_PROJECT_DIR_NAME")
+    if chosen and os.environ.get("CLAUDE_CONFIG_DIR"):
+        return PROJECTS_DIR / chosen, chosen
     slug = derive_slug(str(Path.cwd()))
     return PROJECTS_DIR / slug, slug
 
@@ -317,7 +356,7 @@ def load_cache(cache_path: Path):
 def cmd_index(args):
     project_dir, slug = resolve_project_dir(args.project_dir)
     if not project_dir.is_dir():
-        print(f"Project dir not found: {project_dir}", file=sys.stderr)
+        explain_missing_project(project_dir)
         return 1
 
     cache_path = CACHE_DIR / f"{slug}.json"
@@ -464,10 +503,22 @@ def collect_subagent_turns(path: Path, **options):
             for turn in collect_turns(agent_path, agent_id=agent_path.stem, skip_sidechain=False, **options)]
 
 
+def find_session(name):
+    """The transcript for a path, or for a session id as `search` prints it."""
+    path = Path(name).expanduser()
+    if path.is_file():
+        return path
+    for folder in [PROJECTS_DIR, *project_dirs()]:
+        if (folder / f"{name}.jsonl").is_file():
+            return folder / f"{name}.jsonl"
+    return None
+
+
 def cmd_extract(args):
-    path = Path(args.session_file)
-    if not path.is_file():
-        print(f"Session file not found: {path}", file=sys.stderr)
+    path = find_session(args.session_file)
+    if path is None:
+        print(f"Session file not found: {args.session_file}"
+              "\nGive the path of a .jsonl transcript, or a session id from `search`.", file=sys.stderr)
         return 1
 
     turns = collect_turns(path, agent_id=None, skip_sidechain=True,
@@ -483,6 +534,8 @@ def cmd_extract(args):
 
     if args.grep:
         turns = apply_grep(turns, args.grep)
+        if not turns:
+            print(f"No turn in this session mentions: {args.grep}{_tools_hint(args)}", file=sys.stderr)
 
     lines = []
     for turn in turns:
@@ -495,7 +548,7 @@ def cmd_extract(args):
     body = "\n".join(lines)
 
     if args.out:
-        out_path = Path(args.out)
+        out_path = Path(args.out).expanduser()
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(body)
@@ -505,33 +558,44 @@ def cmd_extract(args):
     return 0
 
 
+def _tools_hint(args):
+    return "" if args.include_tools else "\nCommands, files and web pages are only searched with --include-tools."
+
+
 def cmd_search(args):
+    term = " ".join(args.term).strip()
+    if not term:
+        print("Nothing to look for: give a word or phrase.", file=sys.stderr)
+        return 2
+    if args.since and args.until and args.since > args.until:
+        print(f"--since {args.since} is later than --until {args.until}.", file=sys.stderr)
+        return 2
     if args.all_projects:
         project_dir, pattern = PROJECTS_DIR, "*/*.jsonl"
     else:
         project_dir, pattern = resolve_project_dir(args.project_dir)[0], "*.jsonl"
     if not project_dir.is_dir():
-        print(f"Project dir not found: {project_dir}", file=sys.stderr)
+        explain_missing_project(project_dir)
         return 1
 
-    needle = args.term.lower()
+    needle = term.lower()
     hits = []
     for path in project_dir.glob(pattern):
-        turns = collect_turns(path, include_tools=args.include_tools, focus=args.term)
+        turns = collect_turns(path, include_tools=args.include_tools, focus=term)
         if args.include_sidechains:
-            turns += collect_subagent_turns(path, include_tools=args.include_tools, focus=args.term)
+            turns += collect_subagent_turns(path, include_tools=args.include_tools, focus=term)
             turns.sort(key=lambda t: t["ts"])
         found = [t for t in turns if needle in t["text"].lower()
                  and (not args.since or t["ts"][:10] >= args.since)
                  and (not args.until or t["ts"][:10] <= args.until)]
         if found:
             name = f"{path.parent.name}/{path.stem}" if args.all_projects else path.stem
-            hits.append((found[-1]["ts"], len(found), name, _clip(found[-1]["text"], 200, args.term)))
+            hits.append((found[-1]["ts"], len(found), name, _clip(found[-1]["text"], 200, term)))
 
     for ts, count, session_id, snippet in sorted(hits, reverse=True):
         print(f"{ts}  {session_id}  {count} turn{'s' if count > 1 else ''}\n    {snippet}")
     if not hits:
-        print(f"No session mentions: {args.term}")
+        print(f"No session mentions: {term}{_tools_hint(args)}")
     return 0
 
 
@@ -551,7 +615,7 @@ def build_parser():
     index_parser.set_defaults(func=cmd_index)
 
     extract_parser = subparsers.add_parser("extract", help="Write the conversation text of one session file.")
-    extract_parser.add_argument("session_file", help="Path to one session .jsonl transcript.")
+    extract_parser.add_argument("session_file", help="Path to one session .jsonl transcript, or its session id.")
     extract_parser.add_argument("--out", default=None, help="Output file (default: stdout).")
     extract_parser.add_argument("--grep", default=None, help="Keep only turns matching this term (case-insensitive), plus 1 turn of context either side.")
     extract_parser.add_argument("--include-sidechains", action="store_true", help="Also merge subagent transcripts from <sessionId>/subagents/agent-*.jsonl.")
@@ -559,7 +623,7 @@ def build_parser():
     extract_parser.set_defaults(func=cmd_extract)
 
     search_parser = subparsers.add_parser("search", help="List the sessions that mention a term, newest first, with the last match.")
-    search_parser.add_argument("term", help="Text to look for (case-insensitive).")
+    search_parser.add_argument("term", nargs="+", help="Word or phrase to look for (case-insensitive).")
     where = search_parser.add_mutually_exclusive_group()
     where.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
     where.add_argument("--all-projects", action="store_true", help="Search every project, and show which one each session belongs to.")

@@ -15,7 +15,7 @@ Check these BEFORE running the flow. If one is missing, say which and stop; do n
 
 | Requirement | How to check | If missing |
 |---|---|---|
-| Python 3.8+ on PATH | `python --version` (try `python3` on macOS/Linux) | Install Python. The script is **stdlib only**, so there is nothing to `pip install`. |
+| Python 3.8+ on PATH | `python --version` (try `python3` on macOS/Linux, and use the one that works in every command below) | Install Python. The script is **stdlib only**, so there is nothing to `pip install`. |
 | Transcripts exist | `ls ~/.claude/projects/` | Claude Code writes these automatically. An empty dir means no sessions have been recorded yet, and this skill cannot help. |
 | This project has transcripts | see **Setup** step 2 | The project slug may not match your cwd. Use `--project-dir`. |
 | `rg` (ripgrep) | `rg --version` | **Optional.** Only the corpus-wide fallback in **Miss** uses it. Everything else works without it. |
@@ -35,15 +35,16 @@ python <skill-dir>/scripts/recall.py index
 `<skill-dir>` is wherever this skill is installed, usually `~/.claude/skills/recall/`.
 
 **2. Read the output and confirm it found something.** It prints the project dir, the slug, and how
-many sessions were indexed. **If it reports 0 sessions, stop and fix that before going further.**
-The usual cause is that the cwd-derived slug does not match the on-disk directory name. List
-`~/.claude/projects/` and pass the right one explicitly:
+many sessions were indexed. **If it reports 0 sessions or `Project dir not found`, stop and fix that
+before going further.** Sessions are kept per folder Claude Code was started in, and the error lists the
+folders that have them. Pass the right one explicitly:
 
 ```
 python <skill-dir>/scripts/recall.py index --project-dir "<full path to the project transcript dir>"
 ```
 
-**3. Note where the cache landed:** `~/.claude/recall-cache/<slug>.json`. That is the file step 2 of
+**3. Note where the cache landed:** `~/.claude/recall-cache/<slug>.json`, or in `CLAUDE_CONFIG_DIR` when
+that is set. The last line of the output has the full path. That is the file step 2 of
 the Flow reads. It is regenerated, never hand-edited.
 
 Transcripts under `~/.claude/projects/` are **READ-ONLY**. Never write, rename, or move anything

@@ -4,7 +4,8 @@ recall runs entirely on your own machine. The author collects nothing, and no da
 
 ## What it reads
 
-The Claude Code session transcripts already on your disk, under `~/.claude/projects/`. These can contain
+The Claude Code session transcripts already on your disk, under `~/.claude/projects/` (or under
+`CLAUDE_CONFIG_DIR`, if you set it; the index file below then goes there too). These can contain
 anything you or Claude wrote in a session, including names, email addresses and other personal data.
 The script only reads them. It never writes, renames or moves anything in that folder.
 
