@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 # Raise this when titles are derived differently, so old cache files are rebuilt.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
 PROJECTS_DIR = CONFIG_DIR / "projects"
 CACHE_DIR = CONFIG_DIR / "recall-cache"
@@ -320,7 +320,7 @@ def scan_session_file(path: Path):
                     if isinstance(t, str) and t:
                         ai_title = t
 
-                if first_user_text is None and rtype == "user" and not obj.get("isMeta"):
+                if first_user_text is None and rtype == "user" and not obj.get("isMeta") and not obj.get("isCompactSummary"):
                     message = obj.get("message")
                     if isinstance(message, dict):
                         text = typed_text(extract_text(message.get("content")) or "")
@@ -443,6 +443,9 @@ def collect_turns(path: Path, agent_id=None, skip_sidechain=True, include_tools=
     images and tool payloads out of the output. With include_tools, each
     tool_use and tool_result block adds one clipped line (see extract_text).
     thinking and image blocks never contribute.
+
+    When a long session is compacted, Claude Code writes its own summary of it
+    as a user record. That is not what the user said, so its role is "summary".
     """
     turns = []
     try:
@@ -473,7 +476,7 @@ def collect_turns(path: Path, agent_id=None, skip_sidechain=True, include_tools=
                     continue
 
                 turns.append({
-                    "role": obj.get("type"),
+                    "role": "summary" if obj.get("isCompactSummary") else obj.get("type"),
                     "ts": obj.get("timestamp") or "",
                     "uuid": obj.get("uuid") or "",
                     "agentId": agent_id,
@@ -589,8 +592,11 @@ def cmd_search(args):
                  and (not args.since or t["ts"][:10] >= args.since)
                  and (not args.until or t["ts"][:10] <= args.until)]
         if found:
+            # A summary repeats what was said; show the words themselves when they are there.
+            last = ([t for t in found if t["role"] != "summary"] or found)[-1]
             name = f"{path.parent.name}/{path.stem}" if args.all_projects else path.stem
-            hits.append((found[-1]["ts"], len(found), name, _clip(found[-1]["text"], 200, term)))
+            hits.append((last["ts"], len(found), name,
+                         ("[summary] " if last["role"] == "summary" else "") + _clip(last["text"], 200, term)))
 
     for ts, count, session_id, snippet in sorted(hits, reverse=True):
         print(f"{ts}  {session_id}  {count} turn{'s' if count > 1 else ''}\n    {snippet}")

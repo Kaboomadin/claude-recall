@@ -103,6 +103,8 @@ python <skill-dir>/scripts/recall.py extract "<file>" --out "<scratch>/<sessionI
 - the **verbatim quote** (exact text, not a paraphrase)
 - its **timestamp** and **sessionId**
 - the **absolute transcript path**
+- not from a turn marked `[summary ...]`: that is Claude's own summary of an earlier part of the
+  session, not what the user or Claude said then. Use it to find the original turn and quote that
 - a `claude --resume <sessionId>` pointer so the user can reopen it
 
 If the found passage contradicts or extends a curated memory file, say so. Do NOT edit that file;
