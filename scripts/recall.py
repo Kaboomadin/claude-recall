@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 # Raise this when titles are derived differently, so old cache files are rebuilt.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 HOME = Path.home()
 PROJECTS_DIR = HOME / ".claude" / "projects"
 CACHE_DIR = HOME / ".claude" / "recall-cache"
@@ -155,12 +155,22 @@ def _clip(text, limit=MAX_TOOL_CHARS, focus=None):
     return ("..." if start else "") + window + ("..." if start + limit < len(text) else "")
 
 
+def _strings(value):
+    """Every string inside a tool's input, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for inner in value.values() if isinstance(value, dict) else value:
+            yield from _strings(inner)
+
+
 def _tool_use_line(block, focus=None):
     """One line naming the tool and the part of its input worth searching.
 
     `command` is pulled out by name because "did I ever run X" is the question
     this exists for, and for Bash the command IS the content. Other tools fall
-    back to their whole input, clipped.
+    back to their whole input, clipped. When `focus` is somewhere else in the
+    input (the text an Edit put into a file), that part is added.
     """
     name = block.get("name") or "tool"
     inp = block.get("input")
@@ -175,6 +185,12 @@ def _tool_use_line(block, focus=None):
     elif inp is not None:
         detail = str(inp)
     detail = _clip(detail, focus=focus)
+    if focus and focus.lower() not in (detail or "").lower():
+        for value in _strings(inp):
+            found = _clip(value, focus=focus)
+            if found and focus.lower() in found.lower():
+                detail = " | ".join(filter(None, (detail, found)))
+                break
     return f"[tool: {name}] {detail}" if detail else f"[tool: {name}]"
 
 
@@ -227,6 +243,7 @@ def scan_session_file(path: Path):
     actively appended to while read) - unparsable lines are skipped, never
     fatal.
     """
+    own_title = None
     ai_title = None
     first_user_text = None
     first_ts = None
@@ -253,6 +270,12 @@ def scan_session_file(path: Path):
 
                 rtype = obj.get("type")
 
+                # The name the user gave with /rename; the last one counts.
+                if rtype == "custom-title":
+                    t = obj.get("customTitle")
+                    if isinstance(t, str):
+                        own_title = t.strip()
+
                 if ai_title is None and rtype == "ai-title":
                     t = obj.get("aiTitle")
                     if isinstance(t, str) and t:
@@ -267,6 +290,8 @@ def scan_session_file(path: Path):
     except OSError:
         return None
 
+    if own_title:
+        return own_title, "custom-title", first_ts, last_ts
     if ai_title:
         return ai_title, "ai-title", first_ts, last_ts
     if first_user_text:
@@ -431,6 +456,14 @@ def apply_grep(turns, term):
     return [t for i, t in enumerate(turns) if i in keep]
 
 
+def collect_subagent_turns(path: Path, **options):
+    # Correction 2026-07-13: subagent transcripts are NOT inline. They
+    # are sibling files at <dir>/<sessionId>/subagents/agent-*.jsonl.
+    return [turn
+            for agent_path in sorted((path.parent / path.stem / "subagents").glob("agent-*.jsonl"))
+            for turn in collect_turns(agent_path, agent_id=agent_path.stem, skip_sidechain=False, **options)]
+
+
 def cmd_extract(args):
     path = Path(args.session_file)
     if not path.is_file():
@@ -442,15 +475,9 @@ def cmd_extract(args):
     sidechain_count = 0
 
     if args.include_sidechains:
-        # Correction 2026-07-13: subagent transcripts are NOT inline. They
-        # are sibling files at <dir>/<sessionId>/subagents/agent-*.jsonl.
-        subagents_dir = path.parent / path.stem / "subagents"
-        if subagents_dir.is_dir():
-            for agent_path in sorted(subagents_dir.glob("agent-*.jsonl")):
-                agent_turns = collect_turns(agent_path, agent_id=agent_path.stem, skip_sidechain=False,
-                                            include_tools=args.include_tools, focus=args.grep)
-                sidechain_count += len(agent_turns)
-                turns.extend(agent_turns)
+        agent_turns = collect_subagent_turns(path, include_tools=args.include_tools, focus=args.grep)
+        sidechain_count = len(agent_turns)
+        turns.extend(agent_turns)
 
     turns.sort(key=lambda t: t["ts"])
 
@@ -488,6 +515,9 @@ def cmd_search(args):
     hits = []
     for path in project_dir.glob("*.jsonl"):
         turns = collect_turns(path, include_tools=args.include_tools, focus=args.term)
+        if args.include_sidechains:
+            turns += collect_subagent_turns(path, include_tools=args.include_tools, focus=args.term)
+            turns.sort(key=lambda t: t["ts"])
         found = [t for t in turns if needle in t["text"].lower()
                  and (not args.since or t["ts"][:10] >= args.since)
                  and (not args.until or t["ts"][:10] <= args.until)]
@@ -528,6 +558,7 @@ def build_parser():
     search_parser.add_argument("term", help="Text to look for (case-insensitive).")
     search_parser.add_argument("--project-dir", default=None, help="Explicit project transcript directory (skips cwd-based slug derivation).")
     search_parser.add_argument("--include-tools", action="store_true", help="Also search tool calls and results. These are clipped, so only the first match in a long result is seen.")
+    search_parser.add_argument("--include-sidechains", action="store_true", help="Also search the transcripts of subagents.")
     search_parser.add_argument("--since", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages from this day (UTC) on.")
     search_parser.add_argument("--until", type=_day, default=None, metavar="YYYY-MM-DD", help="Only messages up to and including this day (UTC).")
     search_parser.set_defaults(func=cmd_search)

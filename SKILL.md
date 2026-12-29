@@ -74,6 +74,7 @@ whose `title` and `firstTs`/`lastTs` range best match the question. This is the 
 is yours; there is no vector search and none is wanted.
 
 - Titles are AI-generated and often vague. Lean on the date range as hard as on the title.
+- `titleSource: custom-title` means the user named the session with `/rename`. Trust those most.
 - `titleSource: first-user-text` means the session had no AI title and the "title" is just its
   opening message, truncated. Weight those loosely.
 - If the question carries a time hint ("a few weeks ago", "around when we tried X"), use it.
@@ -121,7 +122,7 @@ rg -l "<term>" ~/.claude/projects/<slug>/*.jsonl
 ```
 
    Without ripgrep: `python <skill-dir>/scripts/recall.py search "<term>"`. It lists the sessions that
-   mention the term in conversation, newest first; `--include-tools` also looks in tool calls.
+   mention the term in conversation, newest first; `--include-tools` also looks in tool calls, `--include-sidechains` in the work of subagents.
    When the question names a period, add `--since YYYY-MM-DD` and `--until YYYY-MM-DD`.
 
 ## Hard rules
