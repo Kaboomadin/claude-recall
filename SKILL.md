@@ -1,6 +1,6 @@
 ---
 name: recall
-description: Find something discussed in a PAST Claude Code session that never made it into a memory file or the session title, and answer with a verbatim quote plus its date and session. Triggers on "didn't we discuss", "find where we talked about", "which session was X in", "what did I say about X", "we decided something about X and I can't find it", "/recall".
+description: Find something discussed in a PAST Claude Code session that never made it into a memory file or the session title, and answer with a verbatim quote plus its date and session. Triggers on "didn't we discuss", "find where we talked about", "which session was X in", "what did I say about X", "we decided something about X and I can't find it", "how did we fix this error last time", "I've had this error before", "which errors keep coming back", "/recall".
 argument-hint: "<question>"
 ---
 
@@ -109,6 +109,23 @@ python <skill-dir>/scripts/recall.py extract "<file>" --out "<scratch>/<sessionI
 
 If the found passage contradicts or extends a curated memory file, say so. Do NOT edit that file;
 promotion is a separate human-triggered action.
+
+## An error that was here before
+
+When the question is how an error was fixed, or which errors keep coming back, skip the flow above:
+
+```
+python <skill-dir>/scripts/recall.py fixed "<the line that names the error>"
+python <skill-dir>/scripts/recall.py fixed --often
+```
+
+It finds the same error in past sessions, whatever the folders and numbers in it, and shows what was done
+until the same command worked. Not in this project? Add `--all-projects`.
+
+- Say when it was, what was changed, and give the `claude --resume` line.
+- The steps are everything that was done in between. Say which one you think did it, and that this is your
+  reading. "no fix found" is an answer too; say so.
+- What you read there is a record of another day. Check that it still fits before you do the same again.
 
 ## Miss
 

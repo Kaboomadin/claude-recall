@@ -7,7 +7,8 @@ Claude Code already writes every session to disk as JSONL. Nothing reads them ba
 decision, a number, or a reason lives only in a conversation from three weeks ago, it is gone in
 practice, even though the bytes are right there on your disk.
 
-This makes them searchable, on demand, with no infrastructure.
+This makes them searchable, on demand, with no infrastructure. And when an error comes back, it can
+show [what fixed it the last time](#what-fixed-it-last-time).
 
 ## What it is not
 
@@ -72,6 +73,7 @@ Just ask Claude, in the project whose history you want searched:
 didn't we discuss why we dropped the Postgres approach?
 what did I say about the pricing on that kit?
 which session was the proxy workaround in?
+how did we fix this EADDRINUSE error the last time?
 ```
 
 Claude picks at most three candidate sessions from the index, extracts only those, and answers with a
@@ -125,6 +127,45 @@ to the work of subagents. `--all-projects` looks in every project instead of onl
 Subagent transcripts are not inline in the session file; they are sibling files under
 `<dir>/<sessionId>/subagents/agent-*.jsonl`. Without `--include-sidechains` that directory is never
 opened.
+
+## What fixed it last time
+
+Nobody writes down what fixed an error. The transcript has it anyway: the command that failed, everything
+done after it, and the moment the same command worked. Paste the error:
+
+```
+python "$HOME/.claude/skills/recall/scripts/recall.py" fixed "Error: Cannot find module 'express'"
+```
+
+```
+Seen 1 time in 1 session, fixed 1 time.
+
+1. 2026-01-01 10:03  the same error, fixed after 9 min
+   error:   Error: Cannot find module 'express'
+   failed:  ran node server.js
+            and 1 more time after that
+   then:    ran npm install express
+   worked:  ran node server.js
+   Claude:  "It runs now: express was missing from package.json."
+   claude --resume 5f0c...
+```
+
+- Folders, line numbers and other numbers may differ. The same error in another file is the same error.
+- "Fixed" means that the same command, or a wider one, worked later in that session. Other tests that pass
+  do not count. An error that never went away is shown as such.
+- It shows every change in between, so some steps had nothing to do with it. It is a record, not a proof.
+- For a long error, use `fixed -` and give the text on stdin. `--all-projects` looks in every project.
+
+`fixed --often` lists the errors that came back in the most sessions, each with its last fix. Those are
+the ones worth a line in your `CLAUDE.md`.
+
+Measured on 507 MB of made-up sessions: 2.5 seconds the first time, under a second after that.
+
+`recall.py hook` answers the same question for Claude Code's
+[PostToolUseFailure](https://code.claude.com/docs/en/hooks#posttoolusefailure) event, so Claude gets the earlier
+fix together with the error. Nothing uses it unless you connect the two yourself. It only speaks when this
+very error was fixed in an earlier session of the project, and is silent otherwise. With `--all-projects` it uses
+every project, but then text from one project turns up in another.
 
 ## Two things it will not tell you
 
